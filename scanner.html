@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>QR Scanner</title>
+<style>
+  html, body {
+    margin: 0; padding: 0; height: 100%; background: #000;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    overflow: hidden;
+  }
+  #video { width: 100%; height: 100%; object-fit: cover; }
+  #canvas { display: none; }
+  #overlay {
+    position: fixed; bottom: 0; left: 0; right: 0;
+    padding: 20px; text-align: center;
+    background: linear-gradient(transparent, rgba(0,0,0,0.85));
+    color: #fff;
+  }
+  #status { font-size: 15px; margin-bottom: 4px; }
+  #hint { font-size: 12px; color: #aaa; }
+  #successBanner {
+    display: none;
+    position: fixed; top: 0; left: 0; right: 0;
+    padding: 16px; text-align: center;
+    background: #1e7e34; color: #fff; font-size: 16px; font-weight: 600;
+  }
+  #errorBanner {
+    display: none;
+    position: fixed; top: 0; left: 0; right: 0;
+    padding: 16px; text-align: center;
+    background: #a02020; color: #fff; font-size: 14px;
+  }
+</style>
+</head>
+<body>
+
+<div id="successBanner">\u2713 Scanned! Sending back...</div>
+<div id="errorBanner"></div>
+
+<video id="video" playsinline autoplay muted></video>
+<canvas id="canvas"></canvas>
+
+<div id="overlay">
+  <div id="status">Point the camera at a QR tag</div>
+  <div id="hint">This tab will close automatically once it reads a code</div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
+<script>
+  const video = document.getElementById('video');
+  const canvas = document.getElementById('canvas');
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  const statusEl = document.getElementById('status');
+  const errorBanner = document.getElementById('errorBanner');
+  const successBanner = document.getElementById('successBanner');
+
+  // Which field on the main app this result is meant for, passed in the URL
+  // e.g. scanner.html?field=serialInput
+  const params = new URLSearchParams(window.location.search);
+  const targetField = params.get('field') || 'unknown';
+
+  let stopped = false;
+
+  function showError(msg) {
+    errorBanner.textContent = msg;
+    errorBanner.style.display = 'block';
+  }
+
+  navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } })
+    .then(function (stream) {
+      video.srcObject = stream;
+      video.play();
+      requestAnimationFrame(scanLoop);
+    })
+    .catch(function (err) {
+      showError('Could not access the camera: ' + err.message + '. Check this site\u2019s camera permission in your browser settings.');
+      statusEl.textContent = 'Camera unavailable';
+    });
+
+  function scanLoop() {
+    if (stopped) return;
+
+    if (video.readyState === video.HAVE_ENOUGH_DATA) {
+      canvas.width = video.videoWidth;
+      canvas.height = video.videoHeight;
+      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+      const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      const code = jsQR(imageData.data, imageData.width, imageData.height);
+
+      if (code && code.data) {
+        handleSuccess(code.data);
+        return;
+      }
+    }
+    requestAnimationFrame(scanLoop);
+  }
+
+  function handleSuccess(scannedValue) {
+    stopped = true;
+    successBanner.style.display = 'block';
+    statusEl.textContent = 'Got it: ' + scannedValue;
+
+    // Stop the camera
+    if (video.srcObject) {
+      video.srcObject.getTracks().forEach(function (t) { t.stop(); });
+    }
+
+    // Send the result back to whichever page opened this tab
+    if (window.opener) {
+      window.opener.postMessage({ source: 'qr-scanner', field: targetField, value: scannedValue }, '*');
+    }
+
+    // Give the message a moment to send, then try to close this tab.
+    // Some mobile browsers won't allow script-close on a user-typed URL tab,
+    // so we also show a manual fallback message just in case.
+    setTimeout(function () {
+      window.close();
+      document.getElementById('hint').textContent = 'You can close this tab now and return to the app.';
+    }, 400);
+  }
+</script>
+
+</body>
+</html>
